@@ -1,16 +1,21 @@
 // contentScript.js
 
-// Utility: process elements sequentially with a delay
+// Utility: process elements sequentially with a delay.
+// Returns a Promise that resolves once every element has been processed.
 function processElementsSequentially(elements, callback, interval = 5) {
-  let index = 0;
-  function next() {
-    if (index < elements.length) {
-      callback(elements[index], index);
-      index++;
-      setTimeout(next, interval);
+  return new Promise(resolve => {
+    let index = 0;
+    function next() {
+      if (index < elements.length) {
+        callback(elements[index], index);
+        index++;
+        setTimeout(next, interval);
+      } else {
+        resolve();
+      }
     }
-  }
-  next();
+    next();
+  });
 }
 
 // Fetch and log all linked CSS from the page.
@@ -56,7 +61,7 @@ function removeInlineStyles() {
   ];
   const elements = Array.from(document.querySelectorAll(textSelectors.join(',')))
                         .filter(el => !el.closest('#style-remover-controls'));
-  processElementsSequentially(elements, el => el.removeAttribute('style'));
+  return processElementsSequentially(elements, el => el.removeAttribute('style'));
 }
 
 function removeClassAttributes() {
@@ -67,36 +72,39 @@ function removeClassAttributes() {
   ];
   const elements = Array.from(document.querySelectorAll(textSelectors.join(',')))
                         .filter(el => !el.closest('#style-remover-controls'));
-  processElementsSequentially(elements, el => el.removeAttribute('class'));
+  return processElementsSequentially(elements, el => el.removeAttribute('class'));
 }
 
 /**
  * Replaces all <img> src/srcset and any CSS background-images
  * with a placeholder image from placehold.co, matching the element's dimensions.
  */
+// Delay between each image swap, so images change one after another
+const IMAGE_INTERVAL_MS = 100;
+
 function replaceImagesWithPlaceholder() {
-  // 1. Replace all <img> elements
-  document.querySelectorAll('img').forEach(img => {
-    if (img.closest('#style-remover-controls')) return;
-    const width = img.naturalWidth || img.width || 150;
-    const height = img.naturalHeight || img.height || 150;
-    const placeholderUrl = `https://placehold.co/${width}x${height}`;
-    img.src = placeholderUrl;
-    img.srcset = '';
+  // Collect every <img> and every element with a CSS background-image, in page order
+  const targets = Array.from(document.querySelectorAll('*')).filter(el => {
+    if (el.closest('#style-remover-controls')) return false;
+    if (el.tagName === 'IMG') return true;
+    const bg = window.getComputedStyle(el).backgroundImage;
+    return bg && bg !== 'none';
   });
 
-  // 2. Replace any CSS background-image on all elements
-  document.querySelectorAll('*').forEach(el => {
-    if (el.closest('#style-remover-controls')) return;
-    const style = window.getComputedStyle(el);
-    const rect = el.getBoundingClientRect();
-    if (style.backgroundImage && style.backgroundImage !== 'none') {
+  // Swap them one at a time
+  return processElementsSequentially(targets, el => {
+    if (el.tagName === 'IMG') {
+      const width = el.naturalWidth || el.width || 150;
+      const height = el.naturalHeight || el.height || 150;
+      el.src = `https://placehold.co/${width}x${height}`;
+      el.srcset = '';
+    } else {
+      const rect = el.getBoundingClientRect();
       const width = Math.round(rect.width) || 150;
       const height = Math.round(rect.height) || 150;
-      const placeholderUrl = `https://placehold.co/${width}x${height}`;
-      el.style.backgroundImage = `url("${placeholderUrl}")`;
+      el.style.backgroundImage = `url("https://placehold.co/${width}x${height}")`;
     }
-  });
+  }, IMAGE_INTERVAL_MS);
 }
 
 /**
@@ -152,7 +160,8 @@ function normalizeDivsToBlock() {
     'grid-auto-rows'
   ];
 
-  const divs = Array.from(document.querySelectorAll('div'));
+  const divs = Array.from(document.querySelectorAll('div'))
+                    .filter(div => !div.closest('#style-remover-controls'));
   processElementsSequentially(divs, div => {
     propsToRemove.forEach(prop => div.style.removeProperty(prop));
     div.style.setProperty('display', 'block', 'important');
@@ -160,165 +169,286 @@ function normalizeDivsToBlock() {
 }
 
 
-// Create the button container
-const controlPanel = document.createElement('div');
-controlPanel.style.position = 'fixed';
-controlPanel.style.top = '20px';
-controlPanel.style.right = '20px';
-controlPanel.style.left = 'auto';
-controlPanel.style.zIndex = '9999';
-controlPanel.style.backgroundColor = 'white';
-controlPanel.style.border = '1px solid black';
-controlPanel.style.padding = '10px';
-controlPanel.style.borderRadius = '5px';
-controlPanel.style.boxShadow = '0 0 10px rgba(0,0,0,0.3)';
-controlPanel.style.maxWidth = '150px';
-controlPanel.style.fontFamily = 'Times New Roman, serif';
-controlPanel.style.fontSize = '1rem';
 
-// Create the "Run All" button
-const runAllBtn = document.createElement('button');
-runAllBtn.textContent = 'Run All';
-runAllBtn.style.marginBottom = '5px';
-runAllBtn.onclick = () => {
-  removeInlineStyles();
-  setTimeout(() => removeClassAttributes(), 1000);
-  setTimeout(() => replaceVisibleText(), 2000);
-  setTimeout(() => replaceImagesWithPlaceholder(), 3000);
-  setTimeout(() => replaceVideosWithPlaceholder(), 4000);
-};
+// ---------------------------------------------------------------------------
+// Control panel UI
+// States: collapsed (default) -> expanded; clicking the title shows a message for 3 seconds.
+// ---------------------------------------------------------------------------
 
-// Insert the cover image above the control panel buttons
-const coverImg = document.createElement('img');
-coverImg.src = chrome.runtime.getURL('cover.jpg');
-coverImg.alt = 'Cover';
-coverImg.style.width = '100%';
-coverImg.style.display = 'block';
-coverImg.style.marginBottom = '10px';
-controlPanel.appendChild(coverImg);
+const GITHUB_URL = 'https://github.com/lisleepsalot/reverse-placeholder';
+const INFO_DURATION_MS = 3000;
 
-controlPanel.appendChild(runAllBtn);
-controlPanel.appendChild(document.createElement('br'));
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// Create the "Remove Inline Styles" button
-const removeInlineBtn = document.createElement('button');
-removeInlineBtn.textContent = 'Remove Inline Styles';
-removeInlineBtn.style.marginBottom = '5px';
-removeInlineBtn.onclick = () => {
-  removeInlineStyles();
-};
+// Starts each step 1 second apart (same pacing as before) and resolves when all have finished.
+function runAll() {
+  const steps = [
+    removeInlineStyles,
+    removeClassAttributes,
+    replaceVisibleText,
+    replaceImagesWithPlaceholder,
+    replaceVideosWithPlaceholder,
+  ];
+  return Promise.all(steps.map((step, i) => wait(i * 1000).then(step)));
+}
 
-// Create the "Remove Classes" button
-const removeClassBtn = document.createElement('button');
-removeClassBtn.textContent = 'Remove Classes';
-removeClassBtn.style.marginBottom = '5px';
-removeClassBtn.onclick = () => {
-  removeClassAttributes();
-};
+const actions = [
+  { label: 'run all', run: runAll },
+  { label: 'remove class', run: removeClassAttributes },
+  { label: 'replace visible text', run: replaceVisibleText },
+  { label: 'replace images', run: replaceImagesWithPlaceholder },
+  { label: 'replace videos', run: replaceVideosWithPlaceholder },
+  { label: 'reset', run: () => location.reload(), noOverlay: true },
+];
 
-// Create the "Replace Visible Text" button
-const replaceTextBtn = document.createElement('button');
-replaceTextBtn.textContent = 'Replace Visible Text';
-replaceTextBtn.style.marginBottom = '5px';
-replaceTextBtn.onclick = () => {
-  replaceVisibleText();
-};
-
-// Create the "Replace Images" button
-const replaceImagesBtn = document.createElement('button');
-replaceImagesBtn.textContent = 'Replace Images';
-replaceImagesBtn.style.marginBottom = '5px';
-replaceImagesBtn.onclick = () => {
-  replaceImagesWithPlaceholder();
-};
-
-// Create the "Replace Videos" button
-const replaceVideosBtn = document.createElement('button');
-replaceVideosBtn.textContent = 'Replace Videos';
-replaceVideosBtn.style.marginBottom = '5px';
-replaceVideosBtn.onclick = () => {
-  replaceVideosWithPlaceholder();
-};
-
-// Create the "Reset" button
-const resetBtn = document.createElement('button');
-resetBtn.textContent = 'Reset';
-resetBtn.onclick = () => {
-  location.reload(); // Reload the page to restore original styles/content
-};
-
-// Append buttons to the control panel
-controlPanel.appendChild(removeInlineBtn);
-controlPanel.appendChild(document.createElement('br'));
-controlPanel.appendChild(removeClassBtn);
-controlPanel.appendChild(document.createElement('br'));
-controlPanel.appendChild(replaceTextBtn);
-controlPanel.appendChild(document.createElement('br'));
-controlPanel.appendChild(replaceImagesBtn);
-controlPanel.appendChild(document.createElement('br'));
-controlPanel.appendChild(replaceVideosBtn);
-controlPanel.appendChild(document.createElement('br'));
-controlPanel.appendChild(resetBtn);
-
-// Add a description paragraph below all buttons
-const desc = document.createElement('p');
-desc.textContent = 'This plugin removes visual styles and content structure from a webpage, replacing it with placeholder text and images for experimental or accessibility review purposes.';
-desc.style.marginTop = '10px';
-desc.style.fontSize = '12px';
-desc.style.color = '#333';
-controlPanel.appendChild(desc);
-
-// Wrap the control panel in a container with a unique ID and Shadow DOM
-const host = document.createElement('div');
+// Host element + Shadow DOM so page styles can't leak in (and ours can't leak out)
+// A custom tag (not a <div>) so page CSS and the plugin's div/span/etc. selectors never match it.
+const host = document.createElement('dummy-ui');
 host.id = 'style-remover-controls';
+host.style.cssText = 'all: initial !important; display: block !important; position: static !important; '
+  + 'transform: none !important; filter: none !important; zoom: 1 !important; contain: none !important;';
 document.body.appendChild(host);
-
 const shadowRoot = host.attachShadow({ mode: 'open' });
 
 const style = document.createElement('style');
 style.textContent = `
+  :host { all: initial; }
   * {
-    font-family: 'Times New Roman', serif;
-    font-size: 1rem;
     box-sizing: border-box;
+    margin: 0;
+    font-family: Helvetica, Arial, sans-serif;
+    font-size: 13px;
+    line-height: 1.25;
+    color: #000;
+    text-decoration: underline; /* every piece of text in the panel is underlined */
   }
-  button {
-    margin-bottom: 5px;
-    width: 100%;
+  .panel {
+    position: fixed;
+    /* anchored by its center: starts mid-screen and expands/collapses outward from the center */
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2147483647;
+    background: #39ff14;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    padding: 10px 11px;
+    cursor: move;
+    user-select: none;
+    max-width: calc(100vw - 20px);
   }
-  p {
-    margin-top: 10px;
-    font-size: 12px;
-    color: #333;
+  .link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: #00e;
+    text-decoration: underline;
+    cursor: pointer;
+    white-space: nowrap;
   }
+  .link:hover { color: #00a; }
+  /* action buttons turn purple once run, like a visited hyperlink */
+  .link.visited,
+  .link.visited:hover { color: #551a8b; }
+  .link:focus-visible { outline: 1px solid #00e; outline-offset: 1px; }
+
+  /* header: title on the left, expand/collapse on the right */
+  .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 40px;
+  }
+  /* title (shows the info message) and expand/collapse are black, not link-blue */
+  .title,
+  .toggle,
+  .title:hover,
+  .toggle:hover { color: #000; }
+
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    /* divider line between header and buttons, running edge to edge */
+    margin: 6px -11px 0;
+    padding: 6px 11px 0;
+    border-top: 1px dotted #000;
+  }
+
+  /* each line of buttons is justified across the full width */
+  .actions .row {
+    display: flex;
+    justify-content: space-between;
+    gap: 11px;
+  }
+
+  /* collapsed: hide the action row */
+  .panel.collapsed .actions { display: none; }
+
+  /* white 20% overlay over the whole window while an action is running */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    background: rgba(255, 255, 255, 0.2);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 300ms ease;
+  }
+  .overlay.show { opacity: 1; }
+
+  .info {
+    position: fixed;
+    z-index: 2147483647;
+    background: #fff;
+    border: 2px solid #39ff14;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    padding: 9px 10px; /* plus the 2px border */
+    /* width is set in positionInfo() to match the panel */
+    text-align: center;
+    display: none;
+  }
+  .info.show { display: block; }
+  /* message text is not underlined; only the github link is */
+  .info { text-decoration: none; }
 `;
-
 shadowRoot.appendChild(style);
-shadowRoot.appendChild(controlPanel);
 
-// --- Draggable Control Panel Logic ---
+// --- Panel ---
+const controlPanel = document.createElement('div');
+controlPanel.className = 'panel collapsed';
+
+const topRow = document.createElement('div');
+topRow.className = 'top';
+
+// Clicking the title shows the info message
+const title = document.createElement('button');
+title.className = 'link title';
+title.textContent = 'dummy';
+
+const toggleBtn = document.createElement('button');
+toggleBtn.className = 'link toggle';
+toggleBtn.textContent = 'expand';
+
+topRow.append(title, toggleBtn);
+
+const actionRow = document.createElement('div');
+actionRow.className = 'actions';
+// Two lines of buttons: first 3 on line one, the rest on line two
+[actions.slice(0, 3), actions.slice(3)].forEach(group => {
+  const row = document.createElement('div');
+  row.className = 'row';
+  group.forEach(({ label, run, noOverlay }) => {
+    const btn = document.createElement('button');
+    btn.className = 'link';
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      btn.classList.add('visited');
+      return noOverlay ? run() : runWithOverlay(run);
+    });
+    row.appendChild(btn);
+  });
+  actionRow.appendChild(row);
+});
+
+controlPanel.append(topRow, actionRow);
+
+// --- Info message ---
+const infoBox = document.createElement('div');
+infoBox.className = 'info';
+infoBox.append('This plugin removes visual styles and content structure from a webpage, replacing it with placeholder text and images. (');
+const githubLink = document.createElement('a');
+githubLink.className = 'link';
+githubLink.href = GITHUB_URL;
+githubLink.target = '_blank';
+githubLink.rel = 'noopener noreferrer';
+githubLink.textContent = 'github';
+infoBox.append(githubLink, ')');
+
+// Overlay goes first so the panel and info box sit on top of it
+const overlay = document.createElement('div');
+overlay.className = 'overlay';
+
+shadowRoot.append(overlay, controlPanel, infoBox);
+
+// Fade the window while an action runs. Counts overlapping runs so the
+// overlay only fades out once everything has finished.
+const MIN_OVERLAY_MS = 400; // so instant actions still show a visible fade
+let runningCount = 0;
+
+async function runWithOverlay(fn) {
+  runningCount++;
+  overlay.classList.add('show');
+  try {
+    await Promise.all([Promise.resolve().then(fn), wait(MIN_OVERLAY_MS)]);
+  } finally {
+    runningCount--;
+    if (runningCount === 0) overlay.classList.remove('show');
+  }
+}
+
+// --- Behaviour ---
+toggleBtn.addEventListener('click', () => {
+  const collapsed = controlPanel.classList.toggle('collapsed');
+  toggleBtn.textContent = collapsed ? 'expand' : 'collapse';
+  if (collapsed) hideInfo();
+  else positionInfo();
+});
+
+let infoTimer = null;
+
+// Place the info box centered on the panel: above it if there's room, otherwise below.
+function positionInfo() {
+  if (!infoBox.classList.contains('show')) return;
+  const gap = 8;
+  const panelRect = controlPanel.getBoundingClientRect();
+  infoBox.style.width = `${Math.round(panelRect.width)}px`; // as wide as the panel; set before measuring height
+  const boxRect = infoBox.getBoundingClientRect();
+  let left = panelRect.left + panelRect.width / 2 - boxRect.width / 2;
+  left = Math.max(4, Math.min(left, window.innerWidth - boxRect.width - 4));
+  let topPos = panelRect.top - boxRect.height - gap;
+  if (topPos < 4) topPos = panelRect.bottom + gap;
+  // whole pixels, so the outline stays crisp
+  infoBox.style.left = `${Math.round(left)}px`;
+  infoBox.style.top = `${Math.round(topPos)}px`;
+}
+
+function hideInfo() {
+  clearTimeout(infoTimer);
+  infoBox.classList.remove('show');
+}
+
+title.addEventListener('click', () => {
+  clearTimeout(infoTimer);
+  infoBox.classList.add('show');
+  positionInfo();
+  infoTimer = setTimeout(hideInfo, INFO_DURATION_MS);
+});
+
+// --- Dragging (from anywhere on the panel except its links) ---
 let isDragging = false;
 let offsetX = 0;
 let offsetY = 0;
 
 controlPanel.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.link')) return; // let clicks on links work normally
   isDragging = true;
-  offsetX = e.clientX - controlPanel.getBoundingClientRect().left;
-  offsetY = e.clientY - controlPanel.getBoundingClientRect().top;
+  // Track the mouse's offset from the panel's center, since the panel is center-anchored
+  const rect = controlPanel.getBoundingClientRect();
+  offsetX = e.clientX - (rect.left + rect.width / 2);
+  offsetY = e.clientY - (rect.top + rect.height / 2);
   e.preventDefault();
 });
 
 document.addEventListener('mousemove', (e) => {
   if (!isDragging) return;
-  const x = e.clientX - offsetX;
-  const y = e.clientY - offsetY;
-  controlPanel.style.left = `${x}px`;
-  controlPanel.style.top = `${y}px`;
-  controlPanel.style.right = 'auto'; // disable right to allow left to work
+  // Moves the panel's center point, so expanding still grows evenly from the center
+  controlPanel.style.left = `${e.clientX - offsetX}px`;
+  controlPanel.style.top = `${e.clientY - offsetY}px`;
+  positionInfo();
 });
 
 document.addEventListener('mouseup', () => {
-  if (isDragging) {
-    isDragging = false;
-  }
+  isDragging = false;
 });
+
+window.addEventListener('resize', positionInfo);

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Placehold Me",
+  "name": "dummy",
   "version": "1.0",
-  "description": "This plugin removes visual styles and content structure from a webpage, replacing it with placeholder text and images for experimental or accessibility review purposes. Developed by Li Huang as part of his 2025 Degree Project at the RISD Graphic Design Department.",
+  "description": "Removes visual styles and content structure from a webpage. Li Huang — RISD Graphic Design, Degree Project 2025.",
   "permissions": [
     "activeTab"
   ],
