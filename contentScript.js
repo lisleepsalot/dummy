@@ -1,7 +1,4 @@
-// contentScript.js
-
-// Utility: process elements sequentially with a delay.
-// Returns a Promise that resolves once every element has been processed.
+// Runs callback on each element with a delay; resolves when done.
 function processElementsSequentially(elements, callback, interval = 5) {
   return new Promise(resolve => {
     let index = 0;
@@ -18,7 +15,6 @@ function processElementsSequentially(elements, callback, interval = 5) {
   });
 }
 
-// Fetch and log all linked CSS from the page.
 function fetchAndLogCSS() {
   const linkElements = document.querySelectorAll('link[rel="stylesheet"]');
   linkElements.forEach(link => {
@@ -26,10 +22,8 @@ function fetchAndLogCSS() {
   });
 }
 
-// Immediately call fetchAndLogCSS on load
 fetchAndLogCSS();
 
-// Replace visible text nodes with the same number of characters from alt text, repeating as needed.
 function replaceVisibleText() {
   const altText = `Lorem ipsum dolor sit amet, consectetur adipiscing elit. Phasellus scelerisque, ex sagittis pulvinar suscipit, lacus mauris mollis felis, et feugiat sapien lorem vel nisi. Nulla facilisi. Nam egestas eros non felis pretium aliquam. Sed rutrum lectus ante, nec consectetur lectus mattis eu. Morbi bibendum nisi id nisi ultricies, ut ullamcorper tellus consectetur. In dolor diam, auctor nec imperdiet sed, tempus sit amet ex. Vestibulum malesuada suscipit volutpat. Vivamus non iaculis sem.
 
@@ -52,7 +46,6 @@ Quisque dictum sapien nec purus elementum mattis. Aliquam vehicula vulputate lec
   processNode(document.body);
 }
 
-// Split removeTextStyle into two parts
 function removeInlineStyles() {
   const textSelectors = [
     'div', 'p', 'span',
@@ -75,15 +68,9 @@ function removeClassAttributes() {
   return processElementsSequentially(elements, el => el.removeAttribute('class'));
 }
 
-/**
- * Replaces all <img> src/srcset and any CSS background-images
- * with a placeholder image from placehold.co, matching the element's dimensions.
- */
-// Delay between each image swap, so images change one after another
 const IMAGE_INTERVAL_MS = 100;
 
 function replaceImagesWithPlaceholder() {
-  // Collect every <img> and every element with a CSS background-image, in page order
   const targets = Array.from(document.querySelectorAll('*')).filter(el => {
     if (el.closest('#style-remover-controls')) return false;
     if (el.tagName === 'IMG') return true;
@@ -91,7 +78,6 @@ function replaceImagesWithPlaceholder() {
     return bg && bg !== 'none';
   });
 
-  // Swap them one at a time
   return processElementsSequentially(targets, el => {
     if (el.tagName === 'IMG') {
       const width = el.naturalWidth || el.width || 150;
@@ -107,11 +93,6 @@ function replaceImagesWithPlaceholder() {
   }, IMAGE_INTERVAL_MS);
 }
 
-/**
- * Replaces all <video> tags (and their <source> children)
- * with a placeholder video URL (and poster image).
- * Uses the dimensions of each video element for the poster.
- */
 function replaceVideosWithPlaceholder() {
   const defaultVideoSrc = 'https://sample-videos.com/video123/mp4/720/big_buck_bunny_720p_1mb.mp4';
 
@@ -123,15 +104,12 @@ function replaceVideosWithPlaceholder() {
     const height = Math.round(rect.height) || 360;
     const posterPlaceholder = `https://placehold.co/${width}x${height}?text=Video`;
 
-    // Swap poster
     video.poster = posterPlaceholder;
 
-    // Replace <video> src
     if (video.src) {
       video.src = defaultVideoSrc;
     }
 
-    // Replace each <source> child
     video.querySelectorAll('source').forEach(srcEl => {
       srcEl.src = defaultVideoSrc;
     });
@@ -140,10 +118,6 @@ function replaceVideosWithPlaceholder() {
   });
 }
 
-/**
- * Resets all <div> elements to display:block,
- * stripping out flex/grid and related layout styles.
- */
 function normalizeDivsToBlock() {
   const propsToRemove = [
     'display',
@@ -168,19 +142,13 @@ function normalizeDivsToBlock() {
   });
 }
 
-
-
-// ---------------------------------------------------------------------------
-// Control panel UI
-// States: collapsed (default) -> expanded; clicking the title shows a message for 3 seconds.
-// ---------------------------------------------------------------------------
+// --- Panel UI ---
 
 const GITHUB_URL = 'https://github.com/lisleepsalot/reverse-placeholder';
 const INFO_DURATION_MS = 3000;
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// Starts each step 1 second apart (same pacing as before) and resolves when all have finished.
 function runAll() {
   const steps = [
     removeInlineStyles,
@@ -201,8 +169,7 @@ const actions = [
   { label: 'reset', run: () => location.reload(), noOverlay: true },
 ];
 
-// Host element + Shadow DOM so page styles can't leak in (and ours can't leak out)
-// A custom tag (not a <div>) so page CSS and the plugin's div/span/etc. selectors never match it.
+// Custom tag + shadow DOM keep the panel immune to page CSS and the plugin itself.
 const host = document.createElement('dummy-ui');
 host.id = 'style-remover-controls';
 host.style.cssText = 'all: initial !important; display: block !important; position: static !important; '
@@ -220,11 +187,10 @@ style.textContent = `
     font-size: 13px;
     line-height: 1.25;
     color: #000;
-    text-decoration: underline; /* every piece of text in the panel is underlined */
+    text-decoration: underline;
   }
   .panel {
     position: fixed;
-    /* anchored by its center: starts mid-screen and expands/collapses outward from the center */
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
@@ -246,19 +212,16 @@ style.textContent = `
     white-space: nowrap;
   }
   .link:hover { color: #00a; }
-  /* action buttons turn purple once run, like a visited hyperlink */
   .link.visited,
   .link.visited:hover { color: #551a8b; }
   .link:focus-visible { outline: 1px solid #00e; outline-offset: 1px; }
 
-  /* header: title on the left, expand/collapse on the right */
   .top {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     gap: 40px;
   }
-  /* title (shows the info message) and expand/collapse are black, not link-blue */
   .title,
   .toggle,
   .title:hover,
@@ -268,23 +231,19 @@ style.textContent = `
     display: flex;
     flex-direction: column;
     gap: 3px;
-    /* divider line between header and buttons, running edge to edge */
     margin: 6px -11px 0;
     padding: 6px 11px 0;
     border-top: 1px dotted #000;
   }
 
-  /* each line of buttons is justified across the full width */
   .actions .row {
     display: flex;
     justify-content: space-between;
     gap: 11px;
   }
 
-  /* collapsed: hide the action row */
   .panel.collapsed .actions { display: none; }
 
-  /* white 20% overlay over the whole window while an action is running */
   .overlay {
     position: fixed;
     inset: 0;
@@ -302,25 +261,21 @@ style.textContent = `
     background: #fff;
     border: 2px solid #39ff14;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-    padding: 9px 10px; /* plus the 2px border */
-    /* width is set in positionInfo() to match the panel */
+    padding: 9px 10px;
     text-align: center;
     display: none;
   }
   .info.show { display: block; }
-  /* message text is not underlined; only the github link is */
   .info { text-decoration: none; }
 `;
 shadowRoot.appendChild(style);
 
-// --- Panel ---
 const controlPanel = document.createElement('div');
 controlPanel.className = 'panel collapsed';
 
 const topRow = document.createElement('div');
 topRow.className = 'top';
 
-// Clicking the title shows the info message
 const title = document.createElement('button');
 title.className = 'link title';
 title.textContent = 'dummy';
@@ -333,7 +288,6 @@ topRow.append(title, toggleBtn);
 
 const actionRow = document.createElement('div');
 actionRow.className = 'actions';
-// Two lines of buttons: first 3 on line one, the rest on line two
 [actions.slice(0, 3), actions.slice(3)].forEach(group => {
   const row = document.createElement('div');
   row.className = 'row';
@@ -352,7 +306,6 @@ actionRow.className = 'actions';
 
 controlPanel.append(topRow, actionRow);
 
-// --- Info message ---
 const infoBox = document.createElement('div');
 infoBox.className = 'info';
 infoBox.append('This plugin removes visual styles and content structure from a webpage, replacing it with placeholder text and images. (');
@@ -364,15 +317,12 @@ githubLink.rel = 'noopener noreferrer';
 githubLink.textContent = 'github';
 infoBox.append(githubLink, ')');
 
-// Overlay goes first so the panel and info box sit on top of it
 const overlay = document.createElement('div');
 overlay.className = 'overlay';
 
 shadowRoot.append(overlay, controlPanel, infoBox);
 
-// Fade the window while an action runs. Counts overlapping runs so the
-// overlay only fades out once everything has finished.
-const MIN_OVERLAY_MS = 400; // so instant actions still show a visible fade
+const MIN_OVERLAY_MS = 400;
 let runningCount = 0;
 
 async function runWithOverlay(fn) {
@@ -386,7 +336,6 @@ async function runWithOverlay(fn) {
   }
 }
 
-// --- Behaviour ---
 toggleBtn.addEventListener('click', () => {
   const collapsed = controlPanel.classList.toggle('collapsed');
   toggleBtn.textContent = collapsed ? 'expand' : 'collapse';
@@ -396,18 +345,16 @@ toggleBtn.addEventListener('click', () => {
 
 let infoTimer = null;
 
-// Place the info box centered on the panel: above it if there's room, otherwise below.
 function positionInfo() {
   if (!infoBox.classList.contains('show')) return;
   const gap = 8;
   const panelRect = controlPanel.getBoundingClientRect();
-  infoBox.style.width = `${Math.round(panelRect.width)}px`; // as wide as the panel; set before measuring height
+  infoBox.style.width = `${Math.round(panelRect.width)}px`;
   const boxRect = infoBox.getBoundingClientRect();
   let left = panelRect.left + panelRect.width / 2 - boxRect.width / 2;
   left = Math.max(4, Math.min(left, window.innerWidth - boxRect.width - 4));
   let topPos = panelRect.top - boxRect.height - gap;
   if (topPos < 4) topPos = panelRect.bottom + gap;
-  // whole pixels, so the outline stays crisp
   infoBox.style.left = `${Math.round(left)}px`;
   infoBox.style.top = `${Math.round(topPos)}px`;
 }
@@ -424,15 +371,14 @@ title.addEventListener('click', () => {
   infoTimer = setTimeout(hideInfo, INFO_DURATION_MS);
 });
 
-// --- Dragging (from anywhere on the panel except its links) ---
+// Dragging
 let isDragging = false;
 let offsetX = 0;
 let offsetY = 0;
 
 controlPanel.addEventListener('mousedown', (e) => {
-  if (e.target.closest('.link')) return; // let clicks on links work normally
+  if (e.target.closest('.link')) return;
   isDragging = true;
-  // Track the mouse's offset from the panel's center, since the panel is center-anchored
   const rect = controlPanel.getBoundingClientRect();
   offsetX = e.clientX - (rect.left + rect.width / 2);
   offsetY = e.clientY - (rect.top + rect.height / 2);
@@ -441,7 +387,6 @@ controlPanel.addEventListener('mousedown', (e) => {
 
 document.addEventListener('mousemove', (e) => {
   if (!isDragging) return;
-  // Moves the panel's center point, so expanding still grows evenly from the center
   controlPanel.style.left = `${e.clientX - offsetX}px`;
   controlPanel.style.top = `${e.clientY - offsetY}px`;
   positionInfo();
